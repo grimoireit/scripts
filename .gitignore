@@ -1,0 +1,19 @@
+# Secrets et fichiers locaux : ne jamais les deposer
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+
+# Journaux et sorties d execution
+*.log
+*.tmp
+
+# Systemes et editeurs
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/*
+!.vscode/extensions.json

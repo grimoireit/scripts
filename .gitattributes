@@ -1,0 +1,15 @@
+# Fins de ligne : CRLF pour les scripts Windows, LF pour le shell.
+# Un script batch en LF ou un script shell en CRLF peut ne pas fonctionner.
+* text=auto
+*.ps1 text eol=crlf
+*.psm1 text eol=crlf
+*.psd1 text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.sh text eol=lf
+*.md text eol=lf
+*.exe binary
+*.msi binary
+*.zip binary
+*.png binary
+*.jpg binary
