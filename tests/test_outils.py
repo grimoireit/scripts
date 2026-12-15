@@ -7,6 +7,7 @@
 # demandent un lien symbolique sont sautes.
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -190,6 +191,14 @@ class OutilSain(Banc):
         rapport = outils.Rapport(lignes.append)
         outils.controler(RACINE, rapport)
         self.assertEqual(rapport.mauvais, 0, '\n'.join(lignes))
+
+    def test_l_avertissement_est_celui_qui_a_ete_arrete(self):
+        # Le site garde la meme empreinte pour son propre texte : les deux restent identiques, mot pour mot.
+        # Changer l'avertissement se decide, puis se fait ici, sur le site et dans leurs deux bancs d'essai.
+        pages = hashlib.sha256(AVERTISSEMENT_DU_SITE.encode('utf-8')).hexdigest()
+        self.assertEqual(pages, '1f6970187daada09d5d9b13d9c3e0af47fb3b75921f5941d062f5c9cc54b996b')
+        scripts = hashlib.sha256((TEXTES / 'avertissement.txt').read_bytes().replace(b'\r\n', b'\n')).hexdigest()
+        self.assertEqual(scripts, 'b094be1265bd9a451abf9854cd8ebf164222d32ea553b5db6451dd393ce4ee10')
 
     def test_le_readme_du_depot_doit_porter_l_avertissement(self):
         depot = self.depot(lisez_moi='# Depot du banc\n\nSans avertissement.\n')
@@ -467,12 +476,15 @@ class Archive(Banc):
         return zipfile.ZipFile(io.BytesIO(octets))
 
     def test_l_archive_de_l_outil_sain_a_toujours_la_meme_empreinte(self):
-        _, texte, liste = self.controler(self.depot())
+        depot = self.depot()
+        _, texte, liste = self.controler(depot)
         self.assertIsNotNone(liste[0].archive, texte)
-        # Pour ouvrir cette archive avec les outils d'un autre systeme : voir le flux de controles.
+        # Pour verifier et ouvrir cette archive avec les outils d'un autre systeme : voir le flux de controles.
         cible = os.environ.get('DOSSIER_DE_L_ARCHIVE_D_ESSAI')
         if cible:
             outils.ecrire_l_archive(liste[0], Path(cible))
+            notes = outils.notes_de_publication(depot.dossier, liste[0])
+            (Path(cible) / 'notes.md').write_bytes(notes.encode('utf-8'))
         self.assertEqual(liste[0].empreinte, EMPREINTE_DE_L_OUTIL_SAIN)
 
     def test_contenu_de_l_archive(self):

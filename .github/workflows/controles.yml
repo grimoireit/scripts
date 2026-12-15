@@ -133,22 +133,32 @@ jobs:
           PYTHONUTF8: '1'
           DOSSIER_DE_L_ARCHIVE_D_ESSAI: ${{ runner.temp }}/archive-essai
 
+      # La commande de vérification est lue dans le texte de la publication d'essai et lancée telle quelle :
+      # c'est celle que le lecteur recopie.
       - name: Vérifier puis ouvrir l'archive d'essai avec les outils de Windows
         if: runner.os == 'Windows'
         shell: powershell
         run: |
           $dossier = Join-Path $env:RUNNER_TEMP 'archive-essai'
-          $attendue = (Get-Content -LiteralPath (Join-Path $dossier 'essai-1.0.0.zip.sha256')).Split(' ')[0]
+          $commandes = @(Get-Content -LiteralPath (Join-Path $dossier 'notes.md') | Where-Object { $_.StartsWith('(Get-FileHash') })
+          if ($commandes.Count -ne 1) { Write-Output 'Commande de verification introuvable dans le texte de la publication.'; exit 1 }
+          Write-Output ('Commande donnee au lecteur : {0}' -f $commandes[0])
           Push-Location -LiteralPath $dossier
-          # La commande donnee au lecteur : elle repond True pour la bonne empreinte, False pour une autre.
-          $bonne = (Get-FileHash -Algorithm SHA256 ".\essai-1.0.0.zip").Hash -eq $attendue
-          $autre = (Get-FileHash -Algorithm SHA256 ".\essai-1.0.0.zip").Hash -eq ('0' * 64)
+          $bonne = Invoke-Expression $commandes[0]
           Pop-Location
+          # La meme commande sur une archive dont un octet a change.
+          $modifie = Join-Path $env:RUNNER_TEMP 'archive-modifiee'
+          New-Item -ItemType Directory -Path $modifie | Out-Null
+          Copy-Item -LiteralPath (Join-Path $dossier 'essai-1.0.0.zip') -Destination $modifie
+          Add-Content -LiteralPath (Join-Path $modifie 'essai-1.0.0.zip') -Value 'x'
+          Push-Location -LiteralPath $modifie
+          $autre = Invoke-Expression $commandes[0]
+          Pop-Location
+          Write-Output ('Reponse pour l archive publiee : {0} ; pour l archive modifiee : {1}' -f $bonne, $autre)
           if ($bonne -ne $true -or $autre -ne $false) {
             Write-Output 'La commande de verification ne repond pas ce qu elle doit.'
             exit 1
           }
-          Write-Output ('Empreinte verifiee : {0}' -f $attendue)
           $cible = Join-Path $env:RUNNER_TEMP 'archive-ouverte'
           Expand-Archive -LiteralPath (Join-Path $dossier 'essai-1.0.0.zip') -DestinationPath $cible
           $scripts = @(Get-ChildItem -LiteralPath $cible -Recurse -File -Filter 'Essai.ps1')

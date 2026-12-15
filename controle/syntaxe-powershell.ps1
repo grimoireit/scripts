@@ -7,6 +7,8 @@
 #                    un script se lit avec le PowerShell livre avec Windows ; lance par PowerShell 7
 #                    (pwsh), s'il se lit avec le plus recent.
 # Ce qu'il modifie : rien.
+# Teste sur        : Windows PowerShell 5.1 (Windows Server 2025) et PowerShell 7.6 (Ubuntu 24.04),
+#                    sur les machines de GitHub Actions, le 15 decembre 2026.
 #
 # Usage :
 #   powershell.exe -ExecutionPolicy Bypass -File ".\controle\syntaxe-powershell.ps1"
