@@ -94,6 +94,11 @@ jobs:
             machine: windows-2025
             interpreteur: powershell
             ternaire: 1
+    # L'interpréteur des étapes est celui de la ligne du tableau : pwsh ou powershell.
+    # Il se règle ici, pour tout le travail : une étape ne peut pas le lire dans le tableau.
+    defaults:
+      run:
+        shell: ${{ matrix.interpreteur }}
     steps:
       - name: Copier le dépôt
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -103,7 +108,6 @@ jobs:
       # Trois scripts d'essai : un sain, un fautif, et un qui emploie une écriture propre à PowerShell 7.
       # Le contrôle doit accepter le premier, refuser le second, et ne refuser le troisième que sous Windows PowerShell 5.1.
       - name: Vérifier que le contrôle de syntaxe voit ce qu'il doit voir
-        shell: ${{ matrix.interpreteur }}
         run: |
           & ./controle/syntaxe-powershell.ps1 -Chemin tests/donnees/powershell/bon
           if ($LASTEXITCODE -ne 0) { Write-Output 'Le script sain aurait du etre accepte.'; exit 1 }
@@ -115,7 +119,6 @@ jobs:
           exit 0
 
       - name: Lire la syntaxe des scripts du dépôt
-        shell: ${{ matrix.interpreteur }}
         run: |
           & ./controle/syntaxe-powershell.ps1 -Chemin outils, controle
           exit $LASTEXITCODE
