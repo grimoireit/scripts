@@ -1,0 +1,9 @@
+AVERTISSEMENT
+Ce script est fourni tel quel, sans garantie d'aucune sorte.
+Vous l'executez sous votre seule responsabilite : lisez-le, essayez-le hors
+production et assurez-vous d'avoir une sauvegarde restauree avec succes avant
+de l'employer sur un systeme en service.
+Dans les limites permises par la loi, Grimoire IT et son editeur ne pourront
+etre tenus responsables d'aucun dommage, perte de donnees ou interruption de
+service resultant de son utilisation.
+Licence MIT : voir le fichier LICENSE.

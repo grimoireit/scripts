@@ -1,0 +1,174 @@
+# Contrôles automatiques du dépôt.
+#
+# Quand : à chaque demande de fusion, à chaque arrivée dans main, et à la demande depuis l'onglet « Actions ».
+# Où : sur des machines prêtées par GitHub le temps du contrôle, effacées ensuite.
+# Quoi : trois travaux indépendants, qui lisent le dépôt et ne publient rien.
+#   Scripts et secrets     : scripts en ASCII strict, shellcheck, formes connues de secrets, fichiers interdits ;
+#                            règles des outils (manifeste, en-tête, avertissement, valeurs réelles, archive et
+#                            empreinte, versions) ; bancs d'essai.
+#   PowerShell 7           : la syntaxe de chaque script PowerShell, lue par PowerShell 7 sous Linux.
+#   Windows PowerShell 5.1 : la même lecture par le PowerShell livré avec Windows, puis l'archive d'essai refaite
+#                            sous Windows et ouverte avec les outils de Windows.
+#
+# L'action est désignée par son commit et non par son étiquette, qui peut être déplacée.
+# Une montée de version se fait dans une demande de fusion à part.
+
+name: Contrôles
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Le jeton prêté au flux ne peut que lire le dépôt.
+permissions:
+  contents: read
+
+# Un nouvel envoi sur une demande de fusion remplace le contrôle en cours sur cette demande.
+concurrency:
+  group: controles-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  depot:
+    name: Scripts et secrets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # Avec tout l'historique et les étiquettes : une version déjà publiée se reconnaît à son étiquette.
+      - name: Copier le dépôt, avec son historique et ses étiquettes
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Sur une demande de fusion, CONTROLE_BASE désigne le commit de main d'où part la branche :
+      # le script relit alors chaque commit ajouté. Ailleurs la variable est vide et ce point est sauté.
+      - name: Contrôler les scripts et chercher les secrets
+        shell: bash
+        run: bash controle/controle-depot.sh | tee "$RUNNER_TEMP/depot.txt"
+        env:
+          SHELLCHECK_OBLIGATOIRE: '1'
+          CONTROLE_BASE: ${{ github.event.pull_request.base.sha }}
+
+      - name: Contrôler les outils
+        shell: bash
+        run: python3 controle/outils.py controler | tee "$RUNNER_TEMP/outils.txt"
+
+      - name: Lancer les bancs d'essai
+        shell: bash
+        run: python3 -m unittest discover -s tests
+
+      - name: Recopier les rapports dans le résumé du contrôle
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo '### Scripts et secrets'
+            echo
+            echo '```text'
+            cat "$RUNNER_TEMP/depot.txt" 2>/dev/null || echo 'Rapport absent.'
+            echo '```'
+            echo
+            echo '### Outils'
+            echo
+            echo '```text'
+            cat "$RUNNER_TEMP/outils.txt" 2>/dev/null || echo 'Rapport absent.'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  powershell:
+    name: ${{ matrix.nom }}
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - nom: PowerShell 7
+            machine: ubuntu-24.04
+            interpreteur: pwsh
+            ternaire: 0
+          - nom: Windows PowerShell 5.1
+            machine: windows-2025
+            interpreteur: powershell
+            ternaire: 1
+    # L'interpréteur des étapes est celui de la ligne du tableau : pwsh ou powershell.
+    # Il se règle ici, pour tout le travail : une étape ne peut pas le lire dans le tableau.
+    defaults:
+      run:
+        shell: ${{ matrix.interpreteur }}
+    steps:
+      - name: Copier le dépôt
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Trois scripts d'essai : un sain, un fautif, et un qui emploie une écriture propre à PowerShell 7.
+      # Le contrôle doit accepter le premier, refuser le second, et ne refuser le troisième que sous Windows PowerShell 5.1.
+      - name: Vérifier que le contrôle de syntaxe voit ce qu'il doit voir
+        run: |
+          & ./controle/syntaxe-powershell.ps1 -Chemin tests/donnees/powershell/bon
+          if ($LASTEXITCODE -ne 0) { Write-Output 'Le script sain aurait du etre accepte.'; exit 1 }
+          & ./controle/syntaxe-powershell.ps1 -Chemin tests/donnees/powershell/mauvais
+          if ($LASTEXITCODE -ne 1) { Write-Output 'Le script fautif aurait du etre refuse.'; exit 1 }
+          & ./controle/syntaxe-powershell.ps1 -Chemin tests/donnees/powershell/recent
+          if ($LASTEXITCODE -ne ${{ matrix.ternaire }}) { Write-Output 'Le script ecrit pour PowerShell 7 n a pas eu le sort attendu.'; exit 1 }
+          Write-Output 'Le controle de syntaxe voit ce qu il doit voir.'
+          exit 0
+
+      - name: Lire la syntaxe des scripts du dépôt
+        run: |
+          & ./controle/syntaxe-powershell.ps1 -Chemin outils, controle
+          exit $LASTEXITCODE
+
+      # Sous Windows seulement : les bancs refont l'archive d'essai, dont l'empreinte doit être celle obtenue
+      # sous Linux, puis l'archive est vérifiée et ouverte avec les outils de Windows, comme le fera un lecteur.
+      - name: Lancer les bancs d'essai sous Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: python -m unittest discover -s tests
+        env:
+          PYTHONUTF8: '1'
+          DOSSIER_DE_L_ARCHIVE_D_ESSAI: ${{ runner.temp }}/archive-essai
+
+      # La commande de vérification est lue dans le texte de la publication d'essai et lancée telle quelle :
+      # c'est celle que le lecteur recopie.
+      - name: Vérifier puis ouvrir l'archive d'essai avec les outils de Windows
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $dossier = Join-Path $env:RUNNER_TEMP 'archive-essai'
+          $commandes = @(Get-Content -LiteralPath (Join-Path $dossier 'notes.md') | Where-Object { $_.StartsWith('(Get-FileHash') })
+          if ($commandes.Count -ne 1) { Write-Output 'Commande de verification introuvable dans le texte de la publication.'; exit 1 }
+          Write-Output ('Commande donnee au lecteur : {0}' -f $commandes[0])
+          Push-Location -LiteralPath $dossier
+          $bonne = Invoke-Expression $commandes[0]
+          Pop-Location
+          # La meme commande sur une archive dont un octet a change.
+          $modifie = Join-Path $env:RUNNER_TEMP 'archive-modifiee'
+          New-Item -ItemType Directory -Path $modifie | Out-Null
+          Copy-Item -LiteralPath (Join-Path $dossier 'essai-1.0.0.zip') -Destination $modifie
+          Add-Content -LiteralPath (Join-Path $modifie 'essai-1.0.0.zip') -Value 'x'
+          Push-Location -LiteralPath $modifie
+          $autre = Invoke-Expression $commandes[0]
+          Pop-Location
+          Write-Output ('Reponse pour l archive publiee : {0} ; pour l archive modifiee : {1}' -f $bonne, $autre)
+          if ($bonne -ne $true -or $autre -ne $false) {
+            Write-Output 'La commande de verification ne repond pas ce qu elle doit.'
+            exit 1
+          }
+          $cible = Join-Path $env:RUNNER_TEMP 'archive-ouverte'
+          Expand-Archive -LiteralPath (Join-Path $dossier 'essai-1.0.0.zip') -DestinationPath $cible
+          $scripts = @(Get-ChildItem -LiteralPath $cible -Recurse -File -Filter 'Essai.ps1')
+          if ($scripts.Count -ne 1) { Write-Output 'Le script est absent de l archive ouverte.'; exit 1 }
+          $texte = [System.IO.File]::ReadAllText($scripts[0].FullName)
+          $sansFinDeLigneWindows = $texte.Replace("`r`n", '')
+          if ($sansFinDeLigneWindows.Contains("`n") -or -not $texte.Contains("`r`n")) {
+            Write-Output 'Les fins de ligne du script ne sont pas celles de Windows.'
+            exit 1
+          }
+          Write-Output ('Archive ouverte : {0}' -f $scripts[0].FullName)
+          & ./controle/syntaxe-powershell.ps1 -Chemin $cible
+          exit $LASTEXITCODE

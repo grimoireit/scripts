@@ -1,0 +1,79 @@
+# Publication des outils.
+#
+# Quand : à chaque arrivée dans main, c'est-à-dire à chaque fusion d'une demande. Une branche et une demande de
+#         fusion ne publient jamais rien. Le bouton « Run workflow » de l'onglet « Actions » relance la publication
+#         depuis main, par exemple après une panne de GitHub.
+# Quoi : pour chaque outil dont la version n'a pas encore d'étiquette, le flux refait tous les contrôles, compose
+#        l'archive, vérifie que son empreinte est celle que le manifeste annonce, puis crée l'étiquette
+#        <outil>-v<version> et une publication qui porte l'archive et le fichier de son empreinte.
+#        Une version qui a déjà son étiquette n'est jamais republiée ni modifiée.
+#
+# Fusionner une demande qui ajoute un outil ou une version, c'est donc la publier : elle est téléchargeable par
+# tous dans la minute.
+#
+# L'action est désignée par son commit et non par son étiquette, qui peut être déplacée.
+
+name: Publication
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Par défaut, le jeton prêté au flux ne peut que lire le dépôt.
+permissions:
+  contents: read
+
+# Une publication à la fois, dans l'ordre des fusions ; aucune n'est interrompue en route.
+concurrency:
+  group: publication
+  cancel-in-progress: false
+
+jobs:
+  publier:
+    name: Publier les nouvelles versions
+    # Jamais depuis une autre branche que main, même à la demande.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Seul ce travail peut écrire : il crée les étiquettes et les publications.
+    permissions:
+      contents: write
+    steps:
+      - name: Copier le dépôt, avec son historique et ses étiquettes
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Refaire les contrôles du dépôt
+        shell: bash
+        run: |
+          bash controle/controle-depot.sh
+          python3 -m unittest discover -s tests
+        env:
+          SHELLCHECK_OBLIGATOIRE: '1'
+
+      # S'il reste un point à corriger, rien n'est préparé et le flux s'arrête ici.
+      - name: Contrôler les outils et préparer ce qui est à publier
+        shell: bash
+        run: python3 controle/outils.py preparer-publication --sortie "$RUNNER_TEMP/publication" | tee "$RUNNER_TEMP/publication.txt"
+
+      - name: Publier
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bash controle/publier.sh "$RUNNER_TEMP/publication" | tee -a "$RUNNER_TEMP/publication.txt"
+
+      - name: Recopier le rapport dans le résumé de la publication
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo '### Publication'
+            echo
+            echo '```text'
+            cat "$RUNNER_TEMP/publication.txt" 2>/dev/null || echo 'Rapport absent.'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

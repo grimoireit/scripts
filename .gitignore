@@ -9,6 +9,8 @@
 # Journaux et sorties d execution
 *.log
 *.tmp
+__pycache__/
+*.pyc
 
 # Systemes et editeurs
 .DS_Store
